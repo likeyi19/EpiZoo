@@ -10,6 +10,8 @@ from tqdm import tqdm
 import numpy as np
 
 from epizoo.inference.utils import get_device, get_input_ids
+from epizoo.inference.signals import _forward_model
+from epizoo.models.epizoo_cancer import EpiZooCancer
 
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
@@ -30,6 +32,7 @@ def extract_cell_embeddings(
     Supported dataloader batch formats:
         input_ids
         input_ids, species
+        input_ids, species, cancer_type_ids (EpiZooCancer)
         {"input_ids": input_ids, ...}
 
     Returns:
@@ -40,6 +43,7 @@ def extract_cell_embeddings(
 
     model = model.to(device)
     model.eval()
+    cancer_model = isinstance(model, EpiZooCancer)
 
     embeddings = []
 
@@ -52,15 +56,20 @@ def extract_cell_embeddings(
             torch.cuda.empty_cache()
 
         input_ids = get_input_ids(batch).to(device)
+        cancer_type = None
+        if cancer_model:
+            if isinstance(batch, dict):
+                cancer_type = batch.get("cancer_type_ids", batch.get("cancer_type"))
+            elif isinstance(batch, (tuple, list)) and len(batch) == 3:
+                cancer_type = batch[2]
+        if cancer_type is not None:
+            cancer_type = cancer_type.to(device)
 
         with amp.autocast(
             device_type=device.type,
             enabled=use_amp and device.type == "cuda",
         ):
-            outputs = model(
-                input_ids=input_ids,
-                return_transformer_out=False,
-            )
+            outputs = _forward_model(model, input_ids, cancer_type)
 
         embeddings.append(outputs["cell_emb"].detach().cpu())
 

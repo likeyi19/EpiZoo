@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import List, Sequence, Union
 
 import numpy as np
@@ -1324,6 +1325,27 @@ class InferenceCellDatasetJoint(Dataset):
             return self.new_to_joint
 
         raise ValueError("Unknown species type.")
+
+
+def encode_cancer_labels(labels, mapping=None):
+    """Encode exact labels using Notebook 06 ordering or a saved model mapping."""
+    labels = list(labels)
+    if not labels or any(not isinstance(label, str) or not label for label in labels):
+        raise ValueError('Cancer labels must be nonempty strings.')
+    if mapping is None:
+        from sklearn.preprocessing import LabelEncoder
+
+        classes = LabelEncoder().fit(labels).classes_.tolist()
+        mapping = {label: index for index, label in enumerate(classes)}
+    elif (not isinstance(mapping, Mapping) or not mapping
+          or any(not isinstance(label, str) or not label for label in mapping)
+          or any(type(index) is not int for index in mapping.values())
+          or set(mapping.values()) != set(range(len(mapping)))):
+        raise ValueError('Cancer label mapping must contain distinct contiguous embedding indices.')
+    unknown = sorted(set(labels) - mapping.keys())
+    if unknown:
+        raise ValueError('Selected model has no learned cancer embedding for: ' + ', '.join(unknown))
+    return [mapping[label] for label in labels], dict(mapping)
 
 
 class CellDatasetCancer(CellDataset):

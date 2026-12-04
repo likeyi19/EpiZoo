@@ -456,6 +456,9 @@ def _forward_model(
             return_transformer_out=False,
         )
 
+    from epizoo.models.epizoo_cancer import EpiZooCancer
+    if isinstance(model, EpiZooCancer):
+        raise ValueError('EpiZooCancer inference requires a cancer-type ID for every cell.')
     return model(
         input_ids=input_ids,
         return_transformer_out=False,

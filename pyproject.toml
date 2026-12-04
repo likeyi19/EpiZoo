@@ -42,6 +42,10 @@ sequence = [
     "pyBigWig>=0.3.25",
 ]
 
+variant-prioritization = [
+    "pyranges==0.1.4",
+]
+
 interpret = [
     "captum>=0.7",
     "logomaker>=0.8",
@@ -64,6 +68,7 @@ full = [
     "captum>=0.7",
     "logomaker>=0.8",
     "peft>=0.11",
+    "pyranges==0.1.4",
 ]
 
 dev = [

@@ -11,7 +11,6 @@ import torch.nn as nn
 from epizoo.models.epizoo import (
     EpiZoo,
     EpiZooConfig,
-    init_weights,
 )
 
 
@@ -44,8 +43,9 @@ class EpiZooCancer(EpiZoo):
 
     Notes
     -----
-    During training, cancer embeddings are randomly zeroed at the sample level
-    with probability `1 - cancer_keep_prob`, matching the original implementation.
+    The research training implementation applies element-wise dropout followed
+    by a whole-vector mask with probability `1 - cancer_keep_prob` per cell.
+    Evaluation uses the complete learned cancer embedding.
 
     This model does not compute loss in forward.
     SR and CCA losses are inherited from EpiZoo:
@@ -68,13 +68,6 @@ class EpiZooCancer(EpiZoo):
 
         self.cancer_drop = nn.Dropout(
             self.cfg.cancer_dropout,
-        )
-
-        self.cancer_emb.apply(
-            lambda module: init_weights(
-                module,
-                init_range=self.cfg.init_range,
-            )
         )
 
     def add_cancer_context(

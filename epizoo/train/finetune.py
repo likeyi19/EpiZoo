@@ -125,11 +125,11 @@ class EpiZooFinetuneTrainer:
 
     def train(self):
         self.model.train()
+        running = self._empty_running()
 
         while self.global_step < self.cfg.max_steps:
             epoch = self.global_step // max(1, len(self.train_loader))
             start_time = time.time()
-            running = self._empty_running()
 
             for batch in self.train_loader:
                 if self.global_step >= self.cfg.max_steps:
@@ -150,6 +150,8 @@ class EpiZooFinetuneTrainer:
             epoch_time = time.time() - start_time
             print(f"Epoch {epoch + 1} finished. Time: {epoch_time:.2f}s")
 
+        if running["steps"]:
+            self._log_step(running)
         print("Fine-tuning finished.")
         return self.model
 
