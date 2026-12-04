@@ -92,6 +92,7 @@ def run_seq_attribution(
     n_steps: int = 50,
     smooth_sigma: Optional[float] = 1.0,
     crop: Optional[Tuple[int, int]] = None,
+    internal_batch_size: Optional[int] = None,
 ) -> Dict[str, object]:
     """
     Run base-level integrated-gradient attribution for EpiZooSeq.
@@ -102,7 +103,7 @@ def run_seq_attribution(
         EpiZooSeq model.
 
     tokenizer:
-        DNABERT tokenizer.
+        The DNABERT2 fast tokenizer with base offsets.
 
     sequence:
         Input DNA sequence.
@@ -127,16 +128,18 @@ def run_seq_attribution(
         Optional region to return from the full sequence.
         Format: (start, end), relative to the input sequence.
 
+    internal_batch_size:
+        Optional Captum batch size for the interpolation steps.
+
     Returns
     -------
     result:
-        {
-            "scores": cropped or full attribution scores,
-            "sequence": cropped or full sequence,
-            "full_scores": full attribution scores,
-            "full_sequence": full sequence,
-            "target_cell_type_idx": int,
-        }
+        Full and cropped scores, DNA, masks, target index, and encoded token
+        count. Represented bases are covered by encoded sequence tokens,
+        including unknown tokens. Informative bases exclude unknown tokens.
+        Unknown and unencoded positions receive no raw nucleotide score.
+        Gaussian smoothing still runs over the full vector before cropping.
+        Use the informative mask for interpreting scores and selecting peaks.
     """
 
     target_idx = resolve_cell_type_idx(
@@ -144,7 +147,7 @@ def run_seq_attribution(
         cell_type_names=cell_type_names,
     )
 
-    scores = compute_base_attributions(
+    scores, represented, unknown, token_count = _compute_base_attributions(
         model=model,
         tokenizer=tokenizer,
         sequence=sequence,
@@ -152,6 +155,7 @@ def run_seq_attribution(
         device=device,
         max_length=max_length,
         n_steps=n_steps,
+        internal_batch_size=internal_batch_size,
     )
 
     if smooth_sigma is not None and smooth_sigma > 0:
@@ -162,17 +166,25 @@ def run_seq_attribution(
 
     full_scores = scores
     full_sequence = sequence
+    informative = represented & ~unknown
 
+    subset = slice(None)
     if crop is not None:
         start, end = crop
-        scores = full_scores[start:end]
-        sequence = full_sequence[start:end]
+        subset = slice(start, end)
 
     return {
-        "scores": scores,
-        "sequence": sequence,
+        "scores": full_scores[subset],
+        "sequence": full_sequence[subset],
         "full_scores": full_scores,
         "full_sequence": full_sequence,
+        "represented": represented[subset],
+        "full_represented": represented,
+        "unknown": unknown[subset],
+        "full_unknown": unknown,
+        "informative": informative[subset],
+        "full_informative": informative,
+        "token_count": token_count,
         "target_cell_type_idx": target_idx,
     }
 
@@ -185,6 +197,7 @@ def compute_base_attributions(
     device: Optional[str] = None,
     max_length: int = 512,
     n_steps: int = 50,
+    internal_batch_size: Optional[int] = None,
 ) -> np.ndarray:
     """
     Compute base-level integrated-gradient attribution scores.
@@ -197,6 +210,17 @@ def compute_base_attributions(
         5. Map token-level scores back to base-level scores.
     """
 
+    scores, _, _, _ = _compute_base_attributions(
+        model, tokenizer, sequence, target_cell_type_idx, device, max_length,
+        n_steps, internal_batch_size,
+    )
+    return scores
+
+
+def _compute_base_attributions(
+    model, tokenizer, sequence, target_cell_type_idx, device, max_length,
+    n_steps, internal_batch_size,
+):
     try:
         from captum.attr import IntegratedGradients
     except ImportError as exc:
@@ -216,6 +240,8 @@ def compute_base_attributions(
         padding=True,
         truncation=True,
         max_length=max_length,
+        return_offsets_mapping=True,
+        return_special_tokens_mask=True,
     )
 
     input_ids = encoded["input_ids"].to(device)
@@ -250,18 +276,34 @@ def compute_base_attributions(
         inputs=input_embeds,
         baselines=baseline,
         n_steps=n_steps,
+        internal_batch_size=internal_batch_size,
     )
 
     token_scores = attributions.sum(dim=-1).squeeze(0).detach().cpu().numpy()
-    tokens = tokenizer.convert_ids_to_tokens(input_ids[0])
-
-    base_scores = token_scores_to_base_scores(
-        tokens=tokens,
-        token_scores=token_scores,
-        sequence=sequence,
+    active = (encoded["attention_mask"][0].bool() & ~encoded["special_tokens_mask"][0].bool()).numpy()
+    base_scores, represented, unknown = _project_token_offsets(
+        encoded["offset_mapping"][0].tolist(), token_scores, active,
+        encoded["input_ids"][0].tolist(), tokenizer.unk_token_id, len(sequence),
     )
+    return base_scores, represented, unknown, int(encoded["attention_mask"][0].sum())
 
-    return base_scores
+
+def _project_token_offsets(offsets, token_scores, active, token_ids, unk_id, length):
+    """Project informative tokens and retain the offsets of unknown tokens."""
+    base_scores = np.zeros(length, dtype=np.float32)
+    represented = np.zeros(length, dtype=bool)
+    unknown = np.zeros(length, dtype=bool)
+    for (start, end), score, present, token_id in zip(offsets, token_scores, active, token_ids):
+        if not present:
+            continue
+        if not 0 <= start < end <= length or represented[start:end].any():
+            raise ValueError("Tokenizer returned invalid or overlapping DNA offsets.")
+        represented[start:end] = True
+        if token_id == unk_id:
+            unknown[start:end] = True
+        else:
+            base_scores[start:end] = score
+    return base_scores, represented, unknown
 
 
 def token_scores_to_base_scores(
@@ -368,7 +410,10 @@ def extract_top_motifs_for_meme(
     top_k: int = 5,
     window_size: int = 15,
     mode: str = "activator",
-) -> str:
+    *,
+    structured: bool = False,
+    eligible: Optional[Sequence[bool]] = None,
+) -> Union[str, list]:
     """
     Extract top attribution windows and return MEME-compatible FASTA text.
 
@@ -377,9 +422,17 @@ def extract_top_motifs_for_meme(
     mode:
         "activator" uses positive scores.
         "repressor" uses negative scores.
+    structured:
+        Return ordered candidates with exact scores, sequences and zero-based
+        half-open window coordinates instead of the original FASTA text.
+    eligible:
+        Optional mask of informative bases. Ineligible positions cannot be
+        peaks and are masked in a candidate query.
     """
 
     scores = np.asarray(scores, dtype=np.float32)
+    if scores.shape != (len(sequence),):
+        raise ValueError("Supply one score per base.")
 
     if mode not in {"activator", "repressor"}:
         raise ValueError("`mode` should be 'activator' or 'repressor'.")
@@ -388,11 +441,16 @@ def extract_top_motifs_for_meme(
 
     if mode == "repressor":
         work_scores = -work_scores
+    if eligible is not None:
+        eligible = np.asarray(eligible, dtype=bool)
+        if eligible.shape != scores.shape:
+            raise ValueError("Supply one eligibility flag per base.")
+        work_scores[~eligible] = -np.inf
 
-    fasta = ""
+    candidates = []
     half = window_size // 2
 
-    for rank in range(top_k):
+    for rank in range(top_k if work_scores.size else 0):
         peak_idx = int(np.argmax(work_scores))
         max_score = work_scores[peak_idx]
 
@@ -410,14 +468,17 @@ def extract_top_motifs_for_meme(
                 motif_seq[i] = "N"
 
         motif_seq = "".join(motif_seq)
-        real_score = scores[peak_idx]
-
-        fasta += f">Rank_{rank + 1}_Pos_{peak_idx}_Score_{real_score:.4f}\n"
-        fasta += f"{motif_seq}\n"
+        candidates.append(dict(rank=rank + 1, peak_index=peak_idx, start=start, end=end,
+            sequence=sequence[start:end], query=motif_seq, score=float(scores[peak_idx]), mode=mode))
 
         work_scores[start:end] = -np.inf
 
-    return fasta
+    if structured:
+        return candidates
+    return "".join(
+        ">Rank_{rank}_Pos_{peak_index}_Score_{score:.4f}\n{query}\n".format(**candidate)
+        for candidate in candidates
+    )
 
 
 def _predict_one_cell_type(

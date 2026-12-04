@@ -235,3 +235,30 @@ The pretrained EpiZoo checkpoint can be downloaded at [pretrained_EpiZoo.pth](ht
 MIT License
 
 This project is released under the MIT License.
+
+### Sequence attribution and candidate windows
+
+`epizoo.inference.seq.run_seq_attribution` computes signed Captum Integrated
+Gradients on the DNABERT2 input embeddings. It holds one trained cell-group
+embedding fixed and uses a zero embedding baseline. The returned scores sum
+embedding-dimension contributions, project by tokenizer offsets and apply
+Gaussian smoothing. The optional crop slices the full DNA and attribution
+after integration. The defaults are 50 steps, a 512-token context and a smoothing
+sigma of 1. Use `internal_batch_size` to bound the interpolation batch size.
+
+The method follows the Figure 6g–h attribution code in the original research
+notebook `20260529_code/CREsted/enhancer_prediction.ipynb` and the public
+`examples/07_predict_peak.ipynb` demonstration. Actual DNABERT2 offsets correct
+the cursor shift after unknown tokens. Encoded coverage includes unknown-token
+spans. Informative coverage excludes these spans, which receive no raw
+nucleotide contribution. The full-length score array retains the original
+Gaussian smoothing before cropping. Smoothed values outside informative
+coverage do not supply nucleotide evidence or motif peaks.
+
+`extract_top_motifs_for_meme` retains the original signed peak selection and
+opposite-sign masking. Set `structured=True` for exact ordered candidate
+coordinates and scores, or omit it for the original FASTA output. An optional
+`eligible` mask limits peaks to informative bases and masks other positions
+inside the reported window.
+`epizoo.visualization.plot_attribution_logo` accepts existing Matplotlib axes
+for aligned or annotated composition.

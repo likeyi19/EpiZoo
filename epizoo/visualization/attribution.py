@@ -19,6 +19,7 @@ def plot_attribution_logo(
     title: Optional[str] = None,
     save_path: Optional[str] = None,
     figsize: Tuple[float, float] = (30, 2),
+    ax=None,
 ):
     """
     Plot base-level attribution logo.
@@ -43,6 +44,9 @@ def plot_attribution_logo(
 
     save_path:
         Optional output path.
+
+    ax:
+        Optional Matplotlib axes for composing aligned or annotated views.
 
     Returns
     -------
@@ -80,7 +84,11 @@ def plot_attribution_logo(
         }
     )
 
-    fig, ax = plt.subplots(figsize=figsize)
+    own_axes = ax is None
+    if own_axes:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.figure
 
     colors = {
         "A": "#CC0000",
@@ -115,10 +123,11 @@ def plot_attribution_logo(
         logo_matrix.index.max() + 0.5,
     )
 
-    plt.tight_layout()
+    if own_axes:
+        fig.tight_layout()
 
     if save_path is not None:
-        plt.savefig(
+        fig.savefig(
             save_path,
             dpi=500,
             bbox_inches="tight",
