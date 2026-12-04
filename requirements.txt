@@ -11,6 +11,7 @@ seaborn>=0.13
 umap-learn>=0.5
 h5py>=3.8
 pyfaidx>=0.8
+pyBigWig>=0.3.25
 captum>=0.7
 logomaker>=0.8
 peft>=0.11

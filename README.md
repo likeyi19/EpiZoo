@@ -106,6 +106,41 @@ Applications:
 
 By combining SEAM-derived sequence embeddings with learned cell-type embeddings, EpiZoo predicts cell-type-specific chromatin accessibility from DNA sequences and supports nucleotide-level interpretation.
 
+### Continuous genomic tracks
+
+Install the sequence dependencies with `pip install -e ".[sequence]"`. Pass a
+trained EpiZooSeq model with its fixed group embeddings and an indexed FASTA for
+the queried assembly. The model's cell groups can come from a different species
+than the reference DNA. Coordinates are zero-based and half-open.
+
+```python
+from epizoo.inference.track import (
+    compare_genomic_track,
+    predict_genomic_track,
+    read_genomic_bigwig,
+)
+
+track = predict_genomic_track(model, reference_fasta, chrom, start, end,
+                              group_indices=[group_index])
+observed = read_genomic_bigwig(observed_bigwig, chrom, start, end)
+metrics = compare_genomic_track(track["accessibility"][:, 0], observed)
+```
+
+The method comes from the original Figure 6e–f `genomic_loci_prediction.ipynb`
+notebook (cells 0–1). By default, it places 2,114 bp windows every 100 bp starting
+at the first queried base, pads contig boundaries with `N`, and averages the
+forward and reverse-complement predictions. Each window mean contributes to the
+half-open interval around its center with radius `window_size // 4` (528 bp at
+the default width). The returned track averages these contributions at each base
+and gives uncovered bases zero signal. The result also retains the window
+sequences, orientation scores, and per-base coverage. Prediction defaults to
+batch size 64, at most 512 tokens per sequence, and no automatic mixed precision.
+
+Use an observed BigWig from the same assembly and matching group. The reader
+extracts the requested bases and fills missing values with zero. The comparison
+returns the matched base count and Pearson correlation after `log1p` of both
+signals, following the notebook. The correlation is `None` when undefined.
+
 ## Installation
 
 EpiZoo has been tested with the following environment:
