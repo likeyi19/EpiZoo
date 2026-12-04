@@ -255,54 +255,12 @@ def predict_signal_delta(
     ref_all = []
     alt_all = []
 
-    iterator = dataloader
-    if show_progress:
-        iterator = tqdm(dataloader, desc="Predicting signal delta")
-
-    for step, batch in enumerate(iterator):
-        if step % 10 == 0 and device.type == "cuda":
-            torch.cuda.empty_cache()
-
-        batch = parse_signal_batch(batch)
-        input_ids = batch["input_ids"].to(device)
-        cancer_type = batch.get("cancer_type")
-
-        if cancer_type is not None:
-            cancer_type = cancer_type.to(device).long()
-
-        species = get_single_species(batch.get("species"))
-
-        with amp.autocast(
-            device_type=device.type,
-            enabled=use_amp and device.type == "cuda",
-        ):
-            outputs = _forward_model(
-                model=model,
-                input_ids=input_ids,
-                cancer_type=cancer_type,
-            )
-
-            cell_emb = outputs["cell_emb"]
-
-            ref_logits = decode_signals(
-                model=model,
-                cell_emb=cell_emb,
-                species=species,
-            )
-
-            alt_logits = decode_signals(
-                model=model,
-                cell_emb=cell_emb + delta_emb,
-                species=species,
-            )
-
-            if apply_sigmoid:
-                ref_pred = torch.sigmoid(ref_logits)
-                alt_pred = torch.sigmoid(alt_logits)
-            else:
-                ref_pred = ref_logits
-                alt_pred = alt_logits
-
+    for cell_emb, species, ref_pred in _reference_signal_batches(
+        model, dataloader, device, use_amp, apply_sigmoid, show_progress,
+    ):
+        alt_pred = _decode_prediction(
+            model, cell_emb + delta_emb, species, device, use_amp, apply_sigmoid,
+        )
         ref_all.append(ref_pred.detach().cpu())
         alt_all.append(alt_pred.detach().cpu())
 
@@ -323,6 +281,30 @@ def predict_signal_delta(
         }
 
     return out
+
+
+def _reference_signal_batches(model, dataloader, device, use_amp, apply_sigmoid, show_progress):
+    """Yield native individual embeddings and reference predictions once per batch."""
+    iterator = tqdm(dataloader, desc="Predicting signal delta") if show_progress else dataloader
+    for step, batch in enumerate(iterator):
+        if step % 10 == 0 and device.type == "cuda":
+            torch.cuda.empty_cache()
+        batch = parse_signal_batch(batch)
+        input_ids = batch["input_ids"].to(device)
+        cancer_type = batch["cancer_type"]
+        if cancer_type is not None:
+            cancer_type = cancer_type.to(device).long()
+        species = get_single_species(batch["species"])
+        with amp.autocast(device_type=device.type, enabled=use_amp and device.type == "cuda"):
+            cell_emb = _forward_model(model, input_ids, cancer_type)["cell_emb"]
+            ref_pred = _decode_prediction(model, cell_emb, species, device, use_amp, apply_sigmoid)
+        yield cell_emb, species, ref_pred
+
+
+def _decode_prediction(model, cell_emb, species, device, use_amp, apply_sigmoid):
+    with amp.autocast(device_type=device.type, enabled=use_amp and device.type == "cuda"):
+        logits = decode_signals(model, cell_emb, species)
+        return torch.sigmoid(logits) if apply_sigmoid else logits
 
 
 def decode_signals(

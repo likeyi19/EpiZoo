@@ -13,6 +13,7 @@ from .mutations import (
     compute_seq_delta_embedding,
     predict_mutation_signals,
     score_mutation_loa,
+    score_mutations_loa,
 )
 
 from .seq import (
@@ -34,6 +35,7 @@ __all__ = [
     "compute_seq_delta_embedding",
     "predict_mutation_signals",
     "score_mutation_loa",
+    "score_mutations_loa",
     "predict_seq_accessibility",
     "run_seq_attribution",
     "compute_base_attributions",

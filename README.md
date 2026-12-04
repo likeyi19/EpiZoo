@@ -262,3 +262,25 @@ coordinates and scores, or omit it for the original FASTA output. An optional
 inside the reported window.
 `epizoo.visualization.plot_attribution_logo` accepts existing Matplotlib axes
 for aligned or annotated composition.
+
+
+### DNA variant effects
+
+`epizoo.data.variants.prepare_variants` binds genomic SNVs or exact sequence pairs
+to the ordered decoder vocabulary. Genomic `pos` is 1-based. Inline `start` and
+`end` can express one zero-based half-open base instead. For genomic inputs,
+install the sequence extra and bedtools and supply an indexed FASTA.
+`read_variants` reads VCF or headered CHROM/POS/REF/ALT CSV and TSV. All applicable
+overlaps and unscored records retain their input ordinals.
+
+`epizoo.inference.score_mutations_loa` takes a native model, SEAM model, ordered
+reference cell DataLoader and prepared sequence pairs with decoder-local
+`mut_idx`. It reuses the reference cell embeddings and decoder predictions for
+the current batch. The default output keeps compact per-cell point, window
+and global metrics. Each supplied population independently selects its sensitive
+cells from the complete ordered metrics for its cell indices. Use
+`return_predictions=True` for the full prediction matrices. The native magnitude,
+signed mean local log₂ fold change, directional LoA and sensitive indices are
+returned together. Use `return_encoding=True` for observed SEAM alteration
+coverage, truncation, unknown-token coverage and exact REF/ALT input equality.
+The default single-mutation return format remains available.

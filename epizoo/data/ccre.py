@@ -23,6 +23,7 @@ def extract_dna_sequences(
     fix_chrom_name: bool = True,
     on_error: OnError = "raise",
     show_progress: bool = True,
+    fai_path: Optional[str] = None,
 ) -> List[str]:
     """
     Extract DNA sequences from a FASTA file using cCRE region strings.
@@ -65,6 +66,9 @@ def extract_dna_sequences(
     show_progress:
         Whether to show a tqdm progress bar.
 
+    fai_path:
+        Use this existing FASTA index without creating a new one.
+
     Returns
     -------
     sequences:
@@ -79,42 +83,36 @@ def extract_dna_sequences(
             "Please install it with `pip install pyfaidx`."
         ) from exc
 
-    fasta = Fasta(
-        fasta_path,
-        sequence_always_upper=uppercase,
-    )
-
+    options = {"indexname": str(fai_path), "build_index": False, "rebuild": False} if fai_path else {}
     sequences = []
+    iterator = tqdm(regions, desc="Extracting DNA sequences") if show_progress else regions
+    with Fasta(fasta_path, sequence_always_upper=uppercase, **options) as fasta:
+        for region in iterator:
+            try:
+                chrom, start, end = parse_region(region)
+                chrom = resolve_chrom_name(
+                    chrom=chrom,
+                    fasta=fasta,
+                    fix_chrom_name=fix_chrom_name,
+                )
 
-    iterator = regions
-    if show_progress:
-        iterator = tqdm(regions, desc="Extracting DNA sequences")
+                seq = str(fasta[chrom][start:end])
 
-    for region in iterator:
-        try:
-            chrom, start, end = parse_region(region)
-            chrom = resolve_chrom_name(
-                chrom=chrom,
-                fasta=fasta,
-                fix_chrom_name=fix_chrom_name,
-            )
+                if uppercase:
+                    seq = seq.upper()
 
-            seq = str(fasta[chrom][start:end])
+                sequences.append(seq)
 
-            if uppercase:
-                seq = seq.upper()
+            except Exception as exc:
+                if on_error == "raise":
+                    raise ValueError(f"Failed to extract sequence for region `{region}`.") from exc
 
-            sequences.append(seq)
+                if on_error == "skip":
+                    print(f"Warning: failed to extract sequence for region `{region}`: {exc}")
+                    continue
 
-        except Exception as exc:
-            if on_error == "raise":
-                raise ValueError(f"Failed to extract sequence for region `{region}`.") from exc
+                raise ValueError("`on_error` should be either 'raise' or 'skip'.")
 
-            if on_error == "skip":
-                print(f"Warning: failed to extract sequence for region `{region}`: {exc}")
-                continue
-
-            raise ValueError("`on_error` should be either 'raise' or 'skip'.")
 
     return sequences
 
@@ -153,6 +151,8 @@ def resolve_chrom_name(
     chrom: str,
     fasta,
     fix_chrom_name: bool = True,
+    *,
+    require_unique: bool = False,
 ) -> str:
     """
     Resolve chromosome name against FASTA keys.
@@ -183,9 +183,11 @@ def resolve_chrom_name(
         candidates.append(f"chr{chrom}")
         candidates.append(f"Chr{chrom}")
 
-    for candidate in candidates:
-        if candidate in fasta:
-            return candidate
+    matches = [candidate for candidate in candidates if candidate in fasta]
+    if require_unique and len(matches) > 1:
+        raise ValueError(f"Chromosome alias `{chrom}` matches multiple FASTA contigs: {matches}.")
+    if matches:
+        return matches[0]
 
     raise KeyError(
         f"Chromosome `{chrom}` not found in FASTA. "

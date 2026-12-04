@@ -925,15 +925,21 @@ class SEAMDataset(Dataset):
     def __len__(self) -> int:
         return len(self.sequences)
 
-    def __getitem__(self, idx: int):
-        encoded = self.tokenizer(
+    def encode(self, idx: int, *, offsets: bool = False):
+        metadata = {"return_offsets_mapping": True, "return_special_tokens_mask": True} if offsets else {}
+        return self.tokenizer(
             self.sequences[idx],
             return_tensors="pt",
             padding=False,
             truncation=True,
             max_length=self.max_length,
+            **metadata,
         )
 
+    def __getitem__(self, idx: int):
+        return self._item(idx, self.encode(idx))
+
+    def _item(self, idx, encoded):
         item = {
             "input_ids": encoded["input_ids"].squeeze(0).long(),
             "attention_mask": encoded["attention_mask"].squeeze(0).long(),

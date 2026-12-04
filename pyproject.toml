@@ -38,6 +38,7 @@ plot = [
 
 sequence = [
     "pyfaidx>=0.8",
+    "pysam>=0.22",
     "pyBigWig>=0.3.25",
 ]
 
@@ -58,6 +59,7 @@ full = [
     "leidenalg>=0.10",
     "louvain>=0.8",
     "pyfaidx>=0.8",
+    "pysam>=0.22",
     "pyBigWig>=0.3.25",
     "captum>=0.7",
     "logomaker>=0.8",

@@ -75,7 +75,7 @@ def compute_mutation_metrics(
 
     lfc = torch.log2((alt_pred + eps) / (ref_pred + eps))
 
-    point = lfc[:, mut_idx]
+    point = lfc[:, mut_idx].clone()
 
     start = max(0, mut_idx - window_size)
     end = min(num_ccres, mut_idx + window_size + 1)
@@ -109,6 +109,13 @@ def summarize_loa_score(
         abs(mean(point score of top-k cells ranked by global score))
     """
 
+    return summarize_mutation_effect(mutation_metrics, top_k)["score"]
+
+
+def summarize_mutation_effect(
+    mutation_metrics: Dict[str, ArrayLike], top_k: int = 200,
+) -> Dict[str, object]:
+    """Report magnitude, signed effect and indices of the same native sensitive cells."""
     point = _to_tensor(mutation_metrics["point"]).float()
     global_score = _to_tensor(mutation_metrics["global"]).float()
 
@@ -124,9 +131,14 @@ def summarize_loa_score(
     k = min(top_k, point.shape[0])
     top_idx = torch.topk(global_score, k=k, largest=True).indices
 
-    score = torch.abs(point[top_idx].mean())
-
-    return float(score.detach().cpu())
+    mean = float(point[top_idx].mean().detach().cpu())
+    return {
+        "score": abs(mean),
+        "signed_mean_local_log2_fold_change": mean,
+        "directional_loa": -mean,
+        "direction": "decrease" if mean < 0 else "increase" if mean > 0 else "unchanged",
+        "sensitive_indices": top_idx.detach().cpu().numpy(),
+    }
 
 
 def compute_loa_score(
